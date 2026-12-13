@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: thetalab
+      POSTGRES_PASSWORD: thetalab
+      POSTGRES_DB: thetalab
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thetalab"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: .
+    env_file: .env.example
+    environment:
+      THETALAB_DATABASE_URL: postgresql+psycopg://thetalab:thetalab@postgres:5432/thetalab
+      THETALAB_REDIS_URL: redis://redis:6379/0
+      THETALAB_QUEUE_BACKEND: redis
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: .
+    command: ["python", "-m", "thetalab.worker"]
+    env_file: .env.example
+    environment:
+      THETALAB_DATABASE_URL: postgresql+psycopg://thetalab:thetalab@postgres:5432/thetalab
+      THETALAB_REDIS_URL: redis://redis:6379/0
+      THETALAB_QUEUE_BACKEND: redis
+    deploy:
+      replicas: 2
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:

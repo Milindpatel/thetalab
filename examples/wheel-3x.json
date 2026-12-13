@@ -1,0 +1,14 @@
+{
+  "label": "Wheel on a 3x leveraged ETF, 25-delta",
+  "data": { "source": "synthetic", "symbol": "SYN", "days": 756, "seed": 11, "leverage": 3 },
+  "strategy": {
+    "kind": "wheel",
+    "put_delta": 0.25,
+    "call_delta": 0.25,
+    "dte": 30,
+    "profit_take": 0.5,
+    "stop_loss_multiple": null,
+    "max_entry_iv": 1.2
+  },
+  "initial_capital": 100000
+}
