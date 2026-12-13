@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>thetalab</title>
+<!-- Prefer a vendored copy (scripts/vendor_assets.sh) so the dashboard works offline; fall back to a pinned, integrity-checked CDN build. -->
+<script src="/static/chart.umd.min.js" onerror="(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js';s.integrity='sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG';s.crossOrigin='anonymous';document.head.appendChild(s);})()"></script>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a92a6; --acc:#5eead4; --bad:#f87171; --good:#4ade80; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; }
+  header h1 { margin:0; font-size:18px; letter-spacing:.02em; } header span { color:var(--muted); }
+  main { display:grid; grid-template-columns:300px 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width:900px){ main{ grid-template-columns:1fr; padding:16px; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0; color:var(--muted); }
+  input, select { width:110px; background:#0f1115; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  button { width:100%; margin-top:10px; padding:9px; border:0; border-radius:6px; background:var(--acc); color:#05211d; font-weight:600; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--acc); border:1px solid var(--acc); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:16px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile b { display:block; font-size:20px; font-variant-numeric:tabular-nums; } .tile small { color:var(--muted); }
+  .pos { color:var(--good); } .neg { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; } th { color:var(--muted); font-weight:500; }
+  .scroll { max-height:300px; overflow:auto; }
+  .status { color:var(--muted); min-height:20px; margin-top:8px; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:500; text-transform:uppercase; letter-spacing:.06em; }
+  .stack > * + * { margin-top:16px; }
+</style>
+</head>
+<body>
+<header><h1>thetalab</h1><span>options strategy backtesting &amp; risk</span></header>
+<main>
+  <aside class="stack">
+    <form id="f" class="panel">
+      <h2>Backtest</h2>
+      <label>Strategy <select name="kind"><option value="short_put">Short put</option><option value="wheel">Wheel</option></select></label>
+      <label>Leverage <input name="leverage" type="number" step="0.5" value="3"></label>
+      <label>Days <input name="days" type="number" value="756"></label>
+      <label>Seed <input name="seed" type="number" value="7"></label>
+      <label>Put delta <input name="put_delta" type="number" step="0.01" value="0.16"></label>
+      <label>DTE <input name="dte" type="number" value="30"></label>
+      <label>Profit take <input name="profit_take" type="number" step="0.05" value="0.5"></label>
+      <label>Stop (x credit) <input name="stop_loss_multiple" type="number" step="0.5" value="2.5"></label>
+      <label>Max entry IV <input name="max_entry_iv" type="number" step="0.05" placeholder="none"></label>
+      <button type="submit">Run backtest</button>
+      <button type="button" class="secondary" id="sweepBtn">Sweep delta × DTE</button>
+      <div class="status" id="status"></div>
+    </form>
+    <div class="panel"><h2>Recent runs</h2><div class="scroll"><table id="runs"></table></div></div>
+  </aside>
+  <section class="stack">
+    <div class="tiles" id="tiles"></div>
+    <div class="panel"><h2>Equity vs buy &amp; hold</h2><canvas id="eq" height="110"></canvas></div>
+    <div class="panel"><h2>Underlying &amp; ATM implied vol</h2><canvas id="iv" height="70"></canvas></div>
+    <div class="panel" id="sweepPanel" hidden><h2>Sweep — Sharpe (return, max DD)</h2><div class="scroll"><table id="sweep"></table></div></div>
+    <div class="panel"><h2>Trades</h2><div class="scroll"><table id="trades"></table></div></div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const pct = (x) => (x * 100).toFixed(1) + '%';
+const cls = (x) => (x >= 0 ? 'pos' : 'neg');
+let eqChart, ivChart;
+
+function body() {
+  const f = new FormData($('#f'));
+  const n = (k) => (f.get(k) === '' ? null : Number(f.get(k)));
+  return {
+    data: { source: 'synthetic', leverage: n('leverage'), days: n('days'), seed: n('seed') },
+    strategy: { kind: f.get('kind'), put_delta: n('put_delta'), dte: n('dte'), profit_take: n('profit_take'),
+                stop_loss_multiple: n('stop_loss_multiple'), max_entry_iv: n('max_entry_iv') },
+  };
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, { headers: { 'content-type': 'application/json' }, ...opts });
+  const j = await r.json();
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail));
+  return j;
+}
+
+$('#f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#status').textContent = 'queued…';
+  try {
+    const run = await api('/v1/backtests', { method: 'POST', body: JSON.stringify(body()) });
+    for (let i = 0; i < 120; i++) {
+      const d = await api(`/v1/backtests/${run.id}?full=true`);
+      $('#status').textContent = d.status;
+      if (d.status === 'succeeded') { render(d.result); break; }
+      if (d.status === 'failed') { $('#status').textContent = 'failed: ' + d.error; break; }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  } catch (err) { $('#status').textContent = err.message; }
+  loadRuns();
+});
+
+$('#sweepBtn').addEventListener('click', async () => {
+  const b = body();
+  $('#status').textContent = 'sweeping…';
+  try {
+    const s = await api('/v1/sweeps', { method: 'POST', body: JSON.stringify({ data: b.data, base: b.strategy }) });
+    const deltas = [...new Set(s.cells.map((c) => c.put_delta))], dtes = [...new Set(s.cells.map((c) => c.dte))];
+    let h = '<tr><th>Δ \\ DTE</th>' + dtes.map((d) => `<th>${d}</th>`).join('') + '</tr>';
+    for (const d of deltas) {
+      h += `<tr><td>${d}</td>` + dtes.map((t) => {
+        const c = s.cells.find((x) => x.put_delta === d && x.dte === t);
+        const best = c === s.best_by_sharpe || (c.put_delta === s.best_by_sharpe.put_delta && c.dte === s.best_by_sharpe.dte);
+        return `<td style="${best ? 'outline:1px solid var(--acc)' : ''}"><span class="${cls(c.sharpe)}">${c.sharpe.toFixed(2)}</span> <small>(${pct(c.total_return)}, ${pct(c.max_drawdown)})</small></td>`;
+      }).join('') + '</tr>';
+    }
+    $('#sweep').innerHTML = h; $('#sweepPanel').hidden = false;
+    $('#status').textContent = `sweep done · realised vol ${pct(s.realized_vol)}`;
+  } catch (err) { $('#status').textContent = err.message; }
+});
+
+function render(r) {
+  const m = r.metrics;
+  const tiles = [
+    ['Total return', pct(m.total_return), cls(m.total_return)], ['Buy & hold', pct(m.benchmark_return), cls(m.benchmark_return)],
+    ['Sharpe', m.sharpe.toFixed(2), cls(m.sharpe)], ['Max drawdown', pct(m.max_drawdown), 'neg'],
+    ['B&H drawdown', pct(m.benchmark_max_drawdown), 'neg'], ['Win rate', pct(m.win_rate), ''],
+    ['Trades', m.num_trades, ''], ['1d CVaR 95', pct(m.cvar_95), 'neg'],
+  ];
+  $('#tiles').innerHTML = tiles.map(([k, v, c]) => `<div class="tile"><small>${k}</small><b class="${c}">${v}</b></div>`).join('');
+  const labels = r.equity_curve.map((p) => p.date);
+  eqChart?.destroy(); ivChart?.destroy();
+  const opts = { animation: false, elements: { point: { radius: 0 } }, plugins: { legend: { labels: { color: '#8a92a6' } } },
+    scales: { x: { ticks: { color: '#8a92a6', maxTicksLimit: 8 }, grid: { color: '#262b36' } }, y: { ticks: { color: '#8a92a6' }, grid: { color: '#262b36' } } } };
+  eqChart = new Chart($('#eq'), { type: 'line', options: opts, data: { labels, datasets: [
+    { label: 'Strategy', data: r.equity_curve.map((p) => p.equity), borderColor: '#5eead4', borderWidth: 1.5 },
+    { label: 'Buy & hold', data: r.equity_curve.map((p) => p.benchmark), borderColor: '#8a92a6', borderWidth: 1 } ] } });
+  ivChart = new Chart($('#iv'), { type: 'line', options: { ...opts, scales: { ...opts.scales, y1: { position: 'right', ticks: { color: '#fbbf24' }, grid: { display: false } } } },
+    data: { labels, datasets: [
+      { label: r.symbol, data: r.equity_curve.map((p) => p.spot), borderColor: '#c4b5fd', borderWidth: 1 },
+      { label: 'ATM IV', data: r.equity_curve.map((p) => p.atm_iv), borderColor: '#fbbf24', borderWidth: 1, yAxisID: 'y1' } ] } });
+  $('#trades').innerHTML = '<tr><th>Entry</th><th>Exit</th><th>Type</th><th>Strike</th><th>Qty</th><th>Credit</th><th>Exit px</th><th>P&L</th><th>Reason</th></tr>' +
+    r.trades.slice().reverse().map((t) => `<tr><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.kind}</td><td>${t.strike}</td><td>${t.contracts}</td>
+      <td>${t.entry_price.toFixed(2)}</td><td>${t.exit_price.toFixed(2)}</td><td class="${cls(t.pnl)}">${t.pnl.toFixed(0)}</td><td>${t.exit_reason}</td></tr>`).join('');
+}
+
+async function loadRuns() {
+  const runs = await api('/v1/backtests?limit=15');
+  $('#runs').innerHTML = '<tr><th>Run</th><th>Status</th><th>Return</th></tr>' + runs.map((r) =>
+    `<tr style="cursor:pointer" data-id="${r.id}"><td>${r.id.slice(0, 8)}</td><td>${r.status}</td><td class="${r.metrics ? cls(r.metrics.total_return) : ''}">${r.metrics ? pct(r.metrics.total_return) : '–'}</td></tr>`).join('');
+  document.querySelectorAll('#runs tr[data-id]').forEach((tr) => tr.addEventListener('click', async () => {
+    const d = await api(`/v1/backtests/${tr.dataset.id}?full=true`); if (d.result) render(d.result);
+  }));
+}
+loadRuns();
+</script>
+</body>
+</html>
