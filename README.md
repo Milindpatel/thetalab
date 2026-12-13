@@ -23,7 +23,7 @@
 - **Risk:** portfolio Greeks for any mix of option and stock legs, plus a **full-revaluation spot × vol scenario grid** with time decay (`days_forward`).
 - **Parameter sweeps:** a delta × DTE grid search that reports the best cell by Sharpe.
 - **Distributed execution:** the API enqueues a backtest and returns `202 Accepted`. Workers consume through a **Redis Streams consumer group** with at-least-once delivery, `XAUTOCLAIM` recovery of work from crashed workers, and idempotent DB claims. Transient errors are retried and bad input is failed immediately.
-- **Dashboard** at `/`: run backtests, sweep parameters and browse past runs. It uses a locally vendored Chart.js (`scripts/vendor_assets.sh`) and falls back to a pinned, SRI-checked CDN build.
+- **Dashboard** at `/`: run backtests, sweep parameters and browse past runs. It uses a locally vendored Chart.js (`bash scripts/vendor_assets.sh`) and falls back to a pinned, SRI-checked CDN build.
 - **CLI:** `thetalab backtest …` and `thetalab price …`.
 
 ## Architecture
@@ -104,7 +104,7 @@ Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, PostgreSQL 16 (SQLite for de
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-./scripts/vendor_assets.sh   # optional: vendor Chart.js for offline dashboard use (needs npm)
+bash scripts/vendor_assets.sh  # optional: vendor Chart.js for offline dashboard use (needs npm)
 
 # CLI
 thetalab backtest --leverage 3 --seed 11 --put-delta 0.16 --dte 30
